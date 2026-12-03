@@ -17,3 +17,5 @@ partitions.bin
 # Research / scratch files
 *.docx
 build/
+.backup/
+Testpictures/

@@ -11,7 +11,7 @@ deploy → use → reset).
 
 ## What's included
 
-- **Touch-optimized UI framework** with e-paper partial refresh (additive/clearing/full).
+- **Touch-optimized UI framework** with flash-free differential e-paper updates (~0.1-0.3 s) and automatic de-ghosting.
 - **App launcher** with an 8-slot icon grid, clock, and Wi-Fi status.
 - **Built-in apps:** Wi-Fi setup (scan, connect, keyboard), trash calendar (ICS parser),
   Tibber electricity prices, help screen, and on-device app store.
@@ -55,6 +55,7 @@ Detailed flashing notes: [docs/flashing.md](docs/flashing.md)
 | Guide | Description |
 |---|---|
 | [docs/flashing.md](docs/flashing.md) | Flash firmware, deploy apps, first boot. |
+| [docs/display-driver.md](docs/display-driver.md) | **E-paper driver** — fast flash-free partial updates, waveforms, de-ghosting, build & flash. |
 | [docs/pinmap.md](docs/pinmap.md) | Pin map and hardware constraints. |
 | [docs/custom-apps.md](docs/custom-apps.md) | **Create your own Python apps** — widgets, touch, navigation, RTC, Wi-Fi, catalog publishing. |
 | [docs/manual-ui-pages.md](docs/manual-ui-pages.md) | **Build screens without Python** — ui.json schema, all widget types, hooks, coordinate system. |
@@ -69,7 +70,7 @@ tools/                Flash/deploy scripts, offline UI builder, serial monitor
 apps-catalog/         Community app catalog index + installable example apps
 docs/                 Hardware, flashing, developer guides
 tests/                Headless logic tests
-firmware/             Build scripts and test helpers for the e-paper driver
+firmware/             E-paper driver (usermod), Docker build scripts, test helpers
 ```
 
 ## Main user flows
