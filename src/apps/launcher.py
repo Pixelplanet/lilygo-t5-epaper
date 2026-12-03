@@ -9,17 +9,20 @@
 #
 # If ui.json is missing, a sensible default registry (the built-in demos) is
 # used so the device still boots into a usable launcher.
+from lib import netconn
 from lib.ui import declarative, icons, theme
 from lib.ui.core import DOWN, UP, Screen, Widget
 
 DEFAULT_APPS = [
-    {"id": "trash", "name": "Calendar", "icon": "calendar",
+    {"id": "trash", "name": "Calendar", "icon": "calendar", "slot": 0,
      "kind": "builtin", "entry": "calendar_app:open_calendar"},
-    {"id": "prices", "name": "Prices", "icon": "bolt",
+    {"id": "prices", "name": "Prices", "icon": "bolt", "slot": 1,
      "kind": "builtin", "entry": "tibber_app:open_prices"},
-    # Pinned to fixed grid slots in the bottom-right (slots 5, 6 and 7).
-    {"id": "store", "name": "Apps", "icon": "gear", "slot": 5,
+    {"id": "store", "name": "Apps", "icon": "gear", "slot": 2,
      "kind": "builtin", "entry": "appstore:open_store"},
+    # Bottom row: Update | Wi-Fi | Help (rightmost).
+    {"id": "update", "name": "Update", "icon": "gear", "slot": 5,
+     "kind": "builtin", "entry": "update_app:open_updater"},
     {"id": "wifi", "name": "Wi-Fi", "icon": "wifi", "slot": 6,
      "kind": "builtin", "entry": "wifi_demo:HomeScreen"},
     {"id": "help", "name": "Help", "icon": "help", "slot": 7,
@@ -30,6 +33,12 @@ DEFAULT_APPS = [
 GRID_COLS = 4
 GRID_ROWS = 2
 GRID_SLOTS = GRID_COLS * GRID_ROWS
+
+
+def _trim(text, max_len):
+    if len(text) <= max_len:
+        return text
+    return text[:max_len - 1] + "~"
 
 
 def build_app(app):
@@ -86,6 +95,10 @@ class AppTile(Widget):
         icons.draw(disp, self.entry.get("icon", "app"), ix, iy, isize)
         # Label centered near the bottom.
         name = self.entry.get("name", "App")
+        if self.entry.get("id") == "wifi":
+            ssid = netconn.connected_ssid()
+            if ssid:
+                name = _trim(ssid, 12)
         tw = len(name) * 8 * theme.BODY_SCALE
         disp.text(name, self.x + (self.w - tw) // 2,
                   self.y + self.h - 8 * theme.BODY_SCALE - 14,
@@ -108,15 +121,22 @@ class AppTile(Widget):
 
 class LauncherScreen(Screen):
     def __init__(self, app):
-        super().__init__(app, "LilyGo T5 4.7\" Plus")
+        super().__init__(app, "LilyGo T5 Dashboard")
+        self.tick_ms = 15000
         # Cache the parsed config on the app so screens can reach it.
         if not hasattr(app, "_ui_config"):
             app._ui_config = declarative.load_config()
 
     def build(self):
         d = self.app.display
-        apps = (self.app._ui_config.get("apps") if self.app._ui_config
-                else None) or DEFAULT_APPS
+        # Merge ui.json apps with DEFAULT_APPS: config apps take priority,
+        # defaults fill in any missing tiles. This prevents the app store
+        # from accidentally wiping all tiles when it creates ui.json.
+        config_apps = (self.app._ui_config or {}).get("apps") or []
+        app_map = {a["id"]: a for a in DEFAULT_APPS}
+        for a in config_apps:
+            app_map[a["id"]] = a
+        apps = list(app_map.values())
         gap = theme.PAD
         top = theme.TITLE_BAR_H + theme.PAD
         bottom = 14
@@ -149,6 +169,13 @@ class LauncherScreen(Screen):
         for entry, slot in zip(flow, free):
             tx, ty = slot_xy(slot)
             self.add(AppTile(tx, ty, tile, tile, entry, self._open))
+        # If more apps than slots, show a "+N more" indicator.
+        overflow = len(flow) - len(free)
+        if overflow > 0:
+            self.add(Label(theme.PAD, d.height - 30,
+                           "+{} more app{}".format(overflow,
+                                                   "s" if overflow != 1 else ""),
+                           theme.SMALL_SCALE, theme.FG_MUTED))
 
     def _open(self, entry):
         _open_app(self.app, entry)

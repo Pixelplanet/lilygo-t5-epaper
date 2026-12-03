@@ -1,9 +1,12 @@
 # netconn.py - shared Wi-Fi connection helpers.
 #
-# Centralises bringing up the station interface using the saved credentials, so
+# Centralises bringing up the station interface using saved credentials, so
 # both the boot-time auto-connect and the apps (e.g. prices) behave the same.
 # Uses a reduced TX power to avoid browning out the e-paper boost converter
 # during association.
+#
+# auto_connect() scans for visible networks and tries every known network that
+# is in range, most-recently-used first. It stops at the first successful one.
 from lib import wifistore
 
 
@@ -14,6 +17,24 @@ def is_connected():
         return network.WLAN(network.STA_IF).isconnected()
     except Exception:
         return False
+
+
+def connected_ssid():
+    """Return connected SSID as text, or None when disconnected/unknown."""
+    try:
+        import network
+        sta = network.WLAN(network.STA_IF)
+        sta.active(True)
+        if not sta.isconnected():
+            return None
+        val = sta.config("essid")
+        if isinstance(val, (bytes, bytearray)):
+            val = val.decode("utf-8", "replace")
+        if not val:
+            return None
+        return str(val)
+    except Exception:
+        return None
 
 
 def _begin(ssid, password):
@@ -30,26 +51,63 @@ def _begin(ssid, password):
     return sta, False
 
 
-async def auto_connect(timeout=12):
-    """Async connect to the saved network. Returns True on success.
+async def auto_connect(timeout=10):
+    """Connect to the first known network found in range.
 
-    Non-blocking (awaits between polls) so it can run as a background task at
-    boot without stalling the UI.
+    Tries saved networks in most-recently-used order. Returns True if
+    Wi-Fi association succeeds. Simple and fast — no DHCP wait loops
+    that can hang.
     """
     import asyncio
-    ssid, password = wifistore.load()
-    if not ssid:
-        return False
-    try:
-        sta, already = _begin(ssid, password)
-    except Exception:
-        return False
-    if already:
+    import network
+
+    sta = network.WLAN(network.STA_IF)
+    sta.active(True)
+
+    # Already connected — nothing to do.
+    if sta.isconnected():
         return True
-    for _ in range(timeout * 10):
-        if sta.isconnected():
-            return True
-        await asyncio.sleep_ms(100)
+
+    networks = wifistore.load_networks()
+    if not networks:
+        return False
+
+    # Quick scan.
+    try:
+        sta.disconnect()
+        await asyncio.sleep_ms(300)
+    except Exception:
+        pass
+    visible = set()
+    try:
+        for r in sta.scan():
+            ssid = r[0]
+            if isinstance(ssid, (bytes, bytearray)):
+                ssid = ssid.decode("utf-8", "replace")
+            if ssid:
+                visible.add(ssid)
+    except Exception:
+        pass
+
+    # Try each known network, MRU first. Stop at first success.
+    for net in reversed(networks):
+        ssid = net.get("ssid")
+        password = net.get("password", "")
+        if ssid not in visible:
+            continue
+        try:
+            try:
+                sta.config(txpower=8)
+            except Exception:
+                pass
+            sta.connect(ssid, password)
+            for _ in range(timeout * 10):
+                if sta.isconnected():
+                    return True
+                await asyncio.sleep_ms(100)
+        except Exception:
+            pass
+
     return sta.isconnected()
 
 

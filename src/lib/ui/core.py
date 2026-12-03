@@ -2,6 +2,8 @@
 import asyncio
 import time
 
+import config
+
 from lib import display as d
 from lib import profile
 from lib.ui import theme
@@ -149,10 +151,9 @@ class Widget:
     def invalidate(self, fast=False):
         """Mark this widget's area for repaint.
 
-        fast=True requests an *additive* refresh (white->black only, instant,
-        no clear flash). Use it when the repaint only adds dark pixels over the
-        existing image (e.g. a new character, a new marker). Leave fast=False
-        when pixels must return to white (erasing old content).
+        `fast` is kept for compatibility and no longer matters: the region is
+        always erased and redrawn in RAM, and the flash-free differential
+        panel update then drives only the pixels that actually changed.
         """
         if self.screen:
             self.screen.mark_dirty(self.x, self.y, self.w, self.h, fast)
@@ -164,13 +165,12 @@ class Screen:
         self.title = title
         self.widgets = []
         self._dirty_clear = []  # rects needing a clear+draw (can erase)
-        self._dirty_add = []    # rects needing additive draw only (instant)
+        self._dirty_add = []    # legacy: always empty (see mark_dirty)
         # Periodic tick: if > 0, the App loop calls on_tick() every tick_ms
         # milliseconds while this screen is active (used e.g. for the clock).
-        self.tick_ms = 0
-        # Optional Wi-Fi indicator in the title bar. None = hidden, otherwise
-        # one of "on" / "wait" / "off".
-        self.wifi_state = None
+        self.tick_ms = 15000    # update title-bar status every 15s by default
+        self._cached_clock = "--:--"
+        self._mins_since_full = 0
 
     def add(self, widget):
         widget.screen = self
@@ -195,9 +195,32 @@ class Screen:
         Only invoked when tick_ms > 0. Keep it light and non-blocking."""
         pass
 
+    async def _tick_status(self):
+        """Update the cached clock and invalidate the title-bar status area.
+
+        Called automatically by the App loop every 15s, separate from on_tick,
+        so every screen gets a title-bar status update without having to
+        override anything."""
+        from lib import netconn
+
+        if self.app.board is None:
+            return
+        try:
+            dt = await self.app.board.rtc.datetime()
+            if dt:
+                self._cached_clock = "{:02d}:{:02d}".format(dt[4], dt[5])
+        except Exception:
+            pass
+
+        # Invalidate the status area so it redraws on next flush.
+        self.mark_dirty(*self._status_rect(self.app.display), False)
+
     # dirty-rect tracking ------------------------------------------------------
     def mark_dirty(self, x, y, w, h, fast=False):
-        (self._dirty_add if fast else self._dirty_clear).append((x, y, w, h))
+        # The differential panel update drives exactly the pixels that differ
+        # from what is on screen, so the framebuffer must be exact: every dirty
+        # rect is erased and redrawn. `fast` is accepted for compatibility.
+        self._dirty_clear.append((x, y, w, h))
 
     def take_dirty(self):
         clear, add = self._dirty_clear, self._dirty_add
@@ -223,18 +246,72 @@ class Screen:
         disp.text(self.title, theme.PAD, ty, theme.FG, theme.H1_SCALE)
         disp.hline(theme.PAD, theme.TITLE_BAR_H,
                    disp.width - 2 * theme.PAD, theme.FG_MUTED)
-        if self.wifi_state is not None:
-            x, y, s, _ = self._wifi_rect(disp)
-            _draw_wifi(disp, x, y, s, self.wifi_state)
+
+        # Clock + Wi-Fi status on every page, to the left of the back button.
+        self._draw_status(disp)
+
+    def _draw_status(self, disp):
+        """Draw clock + Wi-Fi icon + SSID in the title bar (right side)."""
+        from lib import netconn
+
+        # Back button is at x=798..948.  Place status area left of it: x=600..786.
+        status_x = disp.width - 360   # 960 - 360 = 600
+        status_w = 186                # total width for clock + icon + SSID
+        status_h = theme.TITLE_BAR_H - 4
+
+        # Clock.
+        dt = None
+        try:
+            if self.app.board:
+                import asyncio
+                # Can't await in draw(), use cached time or RTC sync read.
+                pass
+        except Exception:
+            pass
+
+        # Use the launcher's cached clock if available, otherwise "--:--".
+        clock = getattr(self, "_cached_clock", None)
+        if clock is None:
+            clock = "--:--"
+
+        cs = theme.H1_SCALE
+        ctw = len(clock) * 8 * cs
+        cx = status_x + status_w - ctw
+        cy = (theme.TITLE_BAR_H - 8 * cs) // 2
+        disp.text(clock, cx, cy, theme.FG, cs)
+
+        # Wi-Fi icon.
+        isize = 24
+        ix = cx - 8 - isize
+        iy = (theme.TITLE_BAR_H - isize) // 2
+
+        ssid = None
+        try:
+            ssid = netconn.connected_ssid()
+        except Exception:
+            pass
+
+        state = "on" if ssid else "off"
+        _draw_wifi(disp, ix, iy, isize, state)
+
+        # SSID text left of icon.
+        if ssid:
+            def _trim(t, mx):
+                return t if len(t) <= mx else t[:mx - 1] + "~"
+            ss = _trim(ssid, 12)
+            stw = len(ss) * 8 * theme.BODY_SCALE
+            sx = ix - 6 - stw
+            sy = (theme.TITLE_BAR_H - 8 * theme.BODY_SCALE) // 2
+            disp.text(ss, sx, sy, theme.FG_MUTED, theme.BODY_SCALE)
+
+    def _status_rect(self, disp):
+        """Bounding rect of the status area for dirty-rect tracking."""
+        status_x = disp.width - 360
+        return (status_x - 4, 0, 190, theme.TITLE_BAR_H + 4)
 
     def set_wifi_state(self, state):
-        """Show/update the title-bar Wi-Fi indicator and queue a repaint."""
-        if state == self.wifi_state:
-            return
-        self.wifi_state = state
-        x, y, s, _ = self._wifi_rect(self.app.display)
-        # Erase + redraw just the icon area (clear so old bars/slash vanish).
-        self.mark_dirty(x - 2, y - 2, s + 4, s + 4, False)
+        """Invalidate the title-bar status area (no-op, kept for compat)."""
+        pass
 
     def add_back_button(self, on_press=None, label="Back"):
         """Add a uniform Back button in the top-right of the title bar.
@@ -279,15 +356,21 @@ class Screen:
                 if _rects_overlap(band, r):
                     self._draw_title_bar(disp)
                     break
-        # Redraw only widgets that overlap a dirty rect.
+        # Redraw only widgets that overlap a dirty rect. Widgets with many parts
+        # (keyboard) can implement draw_region(disp, rect) to repaint just the
+        # parts inside the rect instead of everything.
         for wgt in self.widgets:
             if not wgt.visible:
                 continue
             wb = (wgt.x, wgt.y, wgt.w, wgt.h)
-            for r in rects:
-                if _rects_overlap(wb, r):
-                    wgt.draw(disp)
-                    break
+            hit = [r for r in rects if _rects_overlap(wb, r)]
+            if not hit:
+                continue
+            if hasattr(wgt, "draw_region"):
+                for r in hit:
+                    wgt.draw_region(disp, r)
+            else:
+                wgt.draw(disp)
 
     def dispatch(self, ev):
         for wgt in reversed(self.widgets):
@@ -305,11 +388,10 @@ class App:
         self._screen = None
         self._next = None
         self.running = True
-        # E-paper maintenance: repeated partial updates build up charge and leave
-        # ghost-boundary lines, so force a clean full refresh after this many
-        # partial/additive region pushes (manufacturer recommends <= 30).
-        self.maint_every = 30
-        self._partial_count = 0
+        # E-paper maintenance: once Display reports a de-ghost refresh is due
+        # (config.DISPLAY_DEGHOST_EVERY partial updates), run it after this
+        # long without touch input, so it never flashes mid-interaction.
+        self.deghost_idle_ms = getattr(config, "DISPLAY_DEGHOST_IDLE_MS", 3000)
         # Events captured by _latch_input() during a long blocking flush, so a
         # tap that lands mid-refresh is dispatched on the next loop pass instead
         # of being lost.
@@ -323,12 +405,10 @@ class App:
         self._screen = screen
         screen.build()
         screen.on_show()
-        # E-paper holds its previous image; flush to clean white first so the
-        # new screen renders with full contrast instead of over dark residue.
-        self.display.clear()
+        # Screen transition = full refresh (black -> white -> redraw), which
+        # also neutralizes any residual charge left by partial updates.
         screen.draw(self.display)
         self.display.refresh(d.FULL)
-        self._partial_count = 0
         await screen.task()
 
     def refresh_now(self):
@@ -337,11 +417,9 @@ class App:
         Useful when accumulated ghosting makes the display hard to read.
         """
         if self._screen is not None:
-            self.display.clear()
             self._screen.draw(self.display)
             self.display.refresh(d.FULL)
             self._screen.take_dirty()  # discard pending partials; we just redrew
-            self._partial_count = 0
 
     def repair_now(self, cycles=10):
         """Run the manufacturer screen-repair sweep, then redraw the screen.
@@ -355,7 +433,6 @@ class App:
             self.display.clear()
         self._screen.draw(self.display)
         self.display.refresh(d.FULL)
-        self._partial_count = 0
 
     async def _latch_input(self):
         """Poll touch during a multi-push flush and buffer any events.
@@ -387,55 +464,40 @@ class App:
         _t = profile.start()
         self._screen.redraw_regions(self.display, clear, add)
         profile.add("redraw_ram", _t)
-        # Push the fast additive regions first (~0.3s) so darkening changes
-        # (typing, selections, button presses) feel immediate, then the slower
-        # clearing PARTIAL regions (~1s).
-        regions = [(d.ADD, x, y, w, h) for (x, y, w, h) in add]
-        regions += [(d.PARTIAL, x, y, w, h) for (x, y, w, h) in clear]
-        n = len(regions)
-        # Preferred path: push every region in ONE panel power cycle so they
-        # update back-to-back with no inter-region gap.
+        # One flash-free differential update for all regions: the panel only
+        # drives pixels that actually changed, all regions change together, and
+        # Display promotes it to a full de-ghost refresh every N updates.
+        regions = [(d.PARTIAL, x, y, w, h) for (x, y, w, h) in clear + add]
         _t = profile.start()
-        batched = self.display.refresh_batch(regions)
-        if batched:
-            profile.add("push_batch", _t)
-        else:
-            # Fallback (older firmware): push one region at a time, polling touch
-            # between pushes so taps landing mid-refresh aren't dropped.
-            for i in range(n):
-                mode, x, y, w, h = regions[i]
-                _t = profile.start()
-                self.display.refresh(mode, x, y, w, h)
-                profile.add("push_add" if mode == d.ADD else "push_partial", _t)
-                if i < n - 1:
-                    await self._latch_input()
-        self._partial_count += n
-        if self._partial_count >= self.maint_every:
-            # Sweep accumulated ghosting with a clean full refresh.
-            self.display.clear()
-            self._screen.draw(self.display)
-            self.display.refresh(d.FULL)
-            self._partial_count = 0
+        self.display.refresh_batch(regions)
+        profile.add("push_batch", _t)
 
     async def run(self, first_screen):
         await self._activate(first_screen)
         self._pending = []
         last_tick = time.ticks_ms()
+        last_status = time.ticks_ms()
+        last_input = time.ticks_ms()
         while self.running:
             if self._next is not None:
                 nxt, self._next = self._next, None
                 await self._activate(nxt)
                 self._pending = []
                 last_tick = time.ticks_ms()
+                last_status = time.ticks_ms()
                 continue
 
             # Dispatch any taps buffered during the last (slow) flush first.
             if self._pending:
+                last_input = time.ticks_ms()
                 pend, self._pending = self._pending, []
                 for ev in pend:
                     self._screen.dispatch(ev)
 
-            for ev in await self.input.poll_events():
+            evs = await self.input.poll_events()
+            if evs:
+                last_input = time.ticks_ms()
+            for ev in evs:
                 self._screen.dispatch(ev)
 
             # Periodic tick (e.g. clock update) without blocking input polling.
@@ -446,6 +508,15 @@ class App:
                     last_tick = now
                     await self._screen.on_tick()
 
+            # Title-bar status (clock + Wi-Fi) updates every 15s on every screen.
+            now = time.ticks_ms()
+            if self._next is None and time.ticks_diff(now, last_status) >= 15000:
+                last_status = now
+                await self._screen._tick_status()
+
             if self._next is None:
                 await self.flush()
+                if (getattr(self.display, "deghost_due", False)
+                        and time.ticks_diff(time.ticks_ms(), last_input) >= self.deghost_idle_ms):
+                    self.refresh_now()
             await asyncio.sleep_ms(20)

@@ -48,34 +48,45 @@ def _ntp_localtime():
 # --------------------------------------------------------------------------- #
 class HomeScreen(Screen):
     def __init__(self, app):
-        super().__init__(app, "LilyGo T5 4.7\" Plus")
-        self.clock = None
+        super().__init__(app, "LilyGo T5 Dashboard")
         self.batt = None
-        # Wake every 15s; we only repaint when the minute actually changes.
-        self.tick_ms = 15000
-        self._last_min = -1
-        self._mins_since_full = 0
+        self.tick_ms = 0   # title bar clock is handled by Screen base class
 
     def build(self):
         d = self.app.display
         self.add_back_button()
-        self.clock = self.add(Label(d.width - 302, 6, "--:--",
-                                     theme.H1_SCALE))
         self.batt = self.add(Label(theme.PAD, 80, "Battery: --", theme.BODY_SCALE,
                                    theme.FG_MUTED))
-        self.add(Button(d.width - 384, 70, 180, 64, "Refresh",
+        self.add(Button(d.width - 384, theme.TITLE_BAR_H + 12, 180, 64, "Refresh",
                         self._refresh, theme.H1_SCALE))
-        self.add(Button(d.width - 192, 70, 180, 64, "Repair",
+        self.add(Button(d.width - 192, theme.TITLE_BAR_H + 12, 180, 64, "Repair",
                         self._repair, theme.H1_SCALE))
         cy = 170
         bw = d.width - 2 * theme.PAD
-        # If we remember a network, offer one-tap reconnect (no scan/retype).
-        saved_ssid, _ = wifistore.load()
-        if saved_ssid:
-            self.add(Button(theme.PAD, cy, bw, 90,
-                            "Reconnect: " + saved_ssid,
-                            self._reconnect, theme.H1_SCALE))
-            cy += 110
+        # Show all saved networks with one-tap reconnect.
+        networks = wifistore.load_networks()
+        if networks:
+            self.add(Label(theme.PAD, cy, "Saved networks:",
+                           theme.BODY_SCALE, theme.FG_MUTED))
+            cy += 36
+            # Most recent first (reverse).
+            for net in reversed(networks[:3]):  # max 3 visible
+                ssid = net.get("ssid", "?")
+                self.add(Button(theme.PAD, cy, bw - 120, 64,
+                                "Reconnect: " + ssid,
+                                lambda s=ssid: self._reconnect_to(s),
+                                theme.H1_SCALE))
+                # Forget button next to each reconnect.
+                self.add(Button(theme.PAD + bw - 110, cy, 98, 64, "Forget",
+                                lambda s=ssid: self._forget(s),
+                                theme.BODY_SCALE))
+                cy += 76
+            if len(networks) > 3:
+                self.add(Label(theme.PAD, cy,
+                               "+{} more saved".format(len(networks) - 3),
+                               theme.BODY_SCALE, theme.FG_MUTED))
+                cy += 30
+            cy += 12
         self.add(Button(theme.PAD, cy, bw, 90, "Scan Wi-Fi networks",
                         self._scan, theme.TITLE_SCALE))
         self.add(Button(theme.PAD, cy + 110, bw, 90, "Touch test",
@@ -89,32 +100,6 @@ class HomeScreen(Screen):
         pct = self.app.board.battery.percent()
         if pct is not None:
             self.batt.set_text("Battery: {}%".format(pct))
-        await self._update_clock(force=True)
-
-    async def _update_clock(self, force=False):
-        """Refresh the on-screen clock from the RTC.
-
-        Only repaints when the minute changes. Every 10 minute-updates we run a
-        full refresh to clear the ghosting that partial updates leave behind.
-        """
-        dt = await self.app.board.rtc.datetime()
-        if not dt:
-            return
-        minute = dt[5]
-        if not force and minute == self._last_min:
-            return
-        self._last_min = minute
-        self.clock.set_text("{:02d}:{:02d}".format(dt[4], minute))
-        if force:
-            return
-        self._mins_since_full += 1
-        if self._mins_since_full >= 10:
-            self._mins_since_full = 0
-            # Full refresh sweeps ghosting and redraws the (updated) clock.
-            self.app.refresh_now()
-
-    async def on_tick(self):
-        await self._update_clock()
 
     def _refresh(self):
         self.app.refresh_now()
@@ -126,10 +111,15 @@ class HomeScreen(Screen):
         from apps import launcher
         self.app.go(launcher.LauncherScreen(self.app))
 
-    def _reconnect(self):
-        ssid, password = wifistore.load()
-        if ssid is not None:
-            self.app.go(ConnectScreen(self.app, ssid, password or ""))
+    def _reconnect_to(self, ssid):
+        net = wifistore.find_network(ssid)
+        if net:
+            self.app.go(ConnectScreen(self.app, ssid, net.get("password", "")))
+
+    def _forget(self, ssid):
+        wifistore.remove(ssid)
+        # Rebuild the home screen to reflect the change.
+        self.app.go(HomeScreen(self.app))
 
     def _scan(self):
         self.app.go(ScanScreen(self.app))
@@ -210,8 +200,14 @@ class NetworkListScreen(Screen):
 
     def _row(self, disp, net, idx, x, y, w, h):
         lock = "[L] " if net["secured"] else "[ ] "
-        disp.text(lock + net["ssid"], x + 10, y + (h - 16) // 2, theme.FG,
+        ssid = net["ssid"]
+        known = wifistore.find_network(ssid) is not None
+        prefix = "* " if known else "  "
+        disp.text(prefix + lock + ssid, x + 10, y + (h - 16) // 2, theme.FG,
                   theme.BODY_SCALE)
+        if known:
+            disp.text("saved", x + w - 130, y + (h - 16) // 2,
+                      theme.ACCENT, theme.SMALL_SCALE)
         # RSSI bars (right aligned)
         bars = self._bars(net["rssi"])
         bx = x + w - 90

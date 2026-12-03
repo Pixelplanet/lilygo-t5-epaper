@@ -49,23 +49,14 @@ This copies the whole `src/` tree (`main.py`, `config.py`, `lib/`, `apps/`) to t
 ## 5. About the e-paper driver (`epd` module)
 
 The pure-Python layer in this repo drives **touch, I²C, RTC, battery, power and the entire UI**.
-The ED047TC1 *parallel pixel* path needs a native `epd` module. Two options:
+The ED047TC1 *parallel pixel* path needs the native `epd` module, which is part of the custom
+firmware in [`firmware/firmware-epd.bin`](../firmware/firmware-epd.bin) (MicroPython v1.28.0 +
+FastEPD-based driver for the V2.4 board). How it works, how to build it with Docker, and how to
+flash it without erasing your files: **[docs/display-driver.md](display-driver.md)**.
 
-- **Option A (recommended for the display):** flash the **LilyGo C-driver firmware** instead of
-  mainline; it ships the `epd` / `framebuf_plus` modules. Build it per research-doc section 4:
-  ```bash
-  git clone --recursive https://github.com/Xinyuan-LilyGO/lilygo-micropython
-  cd lilygo-micropython
-  cp config_T5-4.7-Plus config
-  make            # remove ninja-build first if you hit the Ninja subsystem error
-  ```
-  Then upload `src/` the same way. `lib/display.py` auto-detects the `epd` module.
-- **Option B (mainline):** the UI still runs and all drawing happens in the framebuffer, but
-  nothing reaches the panel until a native parallel driver is present. `lib/display.py` prints
-  `no 'epd' backend - draw-only mode` and continues, which is fine for REPL/touch bring-up.
-
-> When the real `epd` API differs from the assumed names, edit **only** the `# === HW BINDING ===`
-> block (`_Backend`) in [`src/lib/display.py`](../src/lib/display.py).
+On mainline MicroPython (no `epd` module) the UI still runs and all drawing happens in the
+framebuffer, but nothing reaches the panel: `lib/display.py` prints
+`no 'epd' backend - draw-only mode` and continues, which is fine for REPL/touch bring-up.
 
 ## 6. Bring-up checklist
 

@@ -26,6 +26,7 @@ if not hasattr(asyncio, "sleep_ms"):
         await asyncio.sleep(ms / 1000)
     asyncio.sleep_ms = _sleep_ms
 
+import mpcompat  # noqa: E402,F401  (MicroPython time.ticks_* on CPython)
 from PIL import ImageTk  # noqa: E402  (after path setup)
 
 import config  # noqa: E402
