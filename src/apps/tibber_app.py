@@ -157,7 +157,7 @@ class PriceChart(Widget):
         self._bars = []                 # cached (bx, bw) per bar for hit-testing
 
     def draw(self, disp):
-        disp.rect(self.x, self.y, self.w, self.h, theme.FG_MUTED)
+        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=6, thick=2)
         self._bars = []
         if not self.prices:
             disp.text("No price data", self.x + 16, self.y + self.h // 2 - 8,

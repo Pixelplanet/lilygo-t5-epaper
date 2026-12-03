@@ -70,9 +70,9 @@ class ProgressBar(Widget):
         self.invalidate(fast=(self.value >= old))
 
     def draw(self, disp):
-        disp.rect(self.x, self.y, self.w, self.h, theme.FG)
-        fill_w = (self.w - 4) * self.value // 100
-        disp.fill_rect(self.x + 2, self.y + 2, fill_w, self.h - 4, theme.ACCENT)
+        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=4, thick=2)
+        fill_w = (self.w - 8) * self.value // 100
+        disp.fill_rect(self.x + 4, self.y + 4, fill_w, self.h - 8, theme.ACCENT)
 
 
 class TextField(Widget):
@@ -97,7 +97,7 @@ class TextField(Widget):
         self.invalidate(fast=fast)
 
     def draw(self, disp):
-        disp.rect(self.x, self.y, self.w, self.h, theme.FG)
+        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=8, thick=2)
         shown = ("*" * len(self.text)) if self.masked else self.text
         # clip to width
         maxchars = self._maxchars()
@@ -134,22 +134,24 @@ class ListView(Widget):
 
     def draw(self, disp):
         disp.fill_rect(self.x, self.y, self.w, self.h, theme.BG)
-        disp.rect(self.x, self.y, self.w, self.h, theme.FG_MUTED)
         first = self.offset // self.row_h
         y = self.y - (self.offset % self.row_h)
         i = first
         while y < self.y + self.h and i < len(self.items):
             if y + self.row_h > self.y:
                 self.render_row(disp, self.items[i], i, self.x, y, self.w, self.row_h)
-                disp.hline(self.x, y + self.row_h - 1, self.w, theme.LIGHT)
+                if y + self.row_h < self.y + self.h:
+                    disp.hline(self.x + 8, y + self.row_h - 1, self.w - 16, theme.GRAY)
             y += self.row_h
             i += 1
+        # Rows may overdraw the edges, so the frame goes on top.
+        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=8, thick=2)
         # scrollbar
         if self.max_offset > 0:
             track = self.h
             knob = max(20, track * self.h // (len(self.items) * self.row_h))
             pos = self.y + (track - knob) * self.offset // self.max_offset
-            disp.fill_rect(self.x + self.w - 5, pos, 4, knob, theme.GRAY)
+            disp.fill_rect(self.x + self.w - 9, pos + 4, 4, knob - 8, theme.FG)
 
     def handle(self, ev):
         if ev.type == DOWN and self.contains(ev):

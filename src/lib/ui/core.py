@@ -244,8 +244,8 @@ class Screen:
             return
         ty = (theme.TITLE_BAR_H - 8 * theme.H1_SCALE) // 2
         disp.text(self.title, theme.PAD, ty, theme.FG, theme.H1_SCALE)
-        disp.hline(theme.PAD, theme.TITLE_BAR_H,
-                   disp.width - 2 * theme.PAD, theme.FG_MUTED)
+        disp.fill_rect(theme.PAD, theme.TITLE_BAR_H - 1,
+                       disp.width - 2 * theme.PAD, 2, theme.FG)
 
         # Clock + Wi-Fi status on every page, to the left of the back button.
         self._draw_status(disp)

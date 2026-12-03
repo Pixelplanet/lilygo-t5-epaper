@@ -41,7 +41,14 @@ def _marker(disp, x, y, size, color):
 # Month grid widget
 # --------------------------------------------------------------------------- #
 class MonthGrid(Widget):
-    HEADER_H = 28
+    """Month view: a full grid with solid 2 px lines, one cell per day.
+
+    Only the rows the month needs are drawn, so cells are as tall as
+    possible. Today gets an inverted day-number badge; days with collections
+    show their markers and are tappable.
+    """
+    HEADER_H = 34
+    LINE = 2
 
     def __init__(self, x, y, w, h, year, month, events, on_day, today=None):
         super().__init__(x, y, w, h)
@@ -50,47 +57,51 @@ class MonthGrid(Widget):
         self.events = events
         self.on_day = on_day
         self.today = today
+        self.first_wd = ics.weekday(year, month, 1)
+        self.rows = (self.first_wd + ics.days_in_month(year, month) + 6) // 7
         self.cell_w = w // 7
-        self.cell_h = (h - self.HEADER_H) // 6
+        self.cell_h = (h - self.HEADER_H) // self.rows
 
     def _cell_origin(self, day):
-        first_wd = ics.weekday(self.year, self.month, 1)
-        idx = first_wd + (day - 1)
+        idx = self.first_wd + (day - 1)
         row, col = idx // 7, idx % 7
-        cx = self.x + col * self.cell_w
-        cy = self.y + self.HEADER_H + row * self.cell_h
-        return cx, cy
+        return (self.x + col * self.cell_w,
+                self.y + self.HEADER_H + row * self.cell_h)
 
     def draw(self, disp):
-        # Weekday header (Mo..Su).
+        gw, gh = self.cell_w * 7, self.cell_h * self.rows
+        gx, gy = self.x, self.y + self.HEADER_H
         for c in range(7):
-            cx = self.x + c * self.cell_w
             lbl = ics._WEEKDAY_ABBR[c]
-            disp.text(lbl, cx + (self.cell_w - len(lbl) * 16) // 2, self.y,
-                      theme.FG_MUTED, theme.BODY_SCALE)
+            disp.text(lbl, gx + c * self.cell_w + (self.cell_w - len(lbl) * 16) // 2,
+                      self.y + 6, theme.FG if c < 5 else theme.FG_MUTED,
+                      theme.BODY_SCALE)
+        # Grid lines.
+        for c in range(1, 7):
+            disp.fill_rect(gx + c * self.cell_w - 1, gy, self.LINE, gh, theme.FG)
+        for r in range(1, self.rows):
+            disp.fill_rect(gx, gy + r * self.cell_h - 1, gw, self.LINE, theme.FG)
+        disp.rounded_rect(gx, gy, gw, gh, theme.FG, r=8, thick=3)
         ndays = ics.days_in_month(self.year, self.month)
-        is_today = (self.today and self.today[0] == self.year
-                    and self.today[1] == self.month)
+        today = (self.today[2] if self.today and self.today[0] == self.year
+                 and self.today[1] == self.month else None)
+        sc = theme.H1_SCALE
         for day in range(1, ndays + 1):
             cx, cy = self._cell_origin(day)
+            num = str(day)
+            if day == today:
+                disp.fill_rect(cx + 6, cy + 6, len(num) * 8 * sc + 10, 8 * sc + 10, theme.FG)
+                disp.text(num, cx + 11, cy + 11, theme.BG, sc)
+            else:
+                disp.text(num, cx + 11, cy + 11, theme.FG, sc)
             keys = self.events.get((self.year, self.month, day))
-            disp.rect(cx, cy, self.cell_w, self.cell_h, theme.LIGHT)
-            disp.text(str(day), cx + 8, cy + 6, theme.FG, theme.BODY_SCALE)
-            if is_today and self.today[2] == day:
-                # Outline today's cell so it stands out at a glance.
-                disp.rect(cx + 2, cy + 2, self.cell_w - 4, self.cell_h - 4,
-                          theme.FG_MUTED)
             if keys:
-                # Boxed = has data = tappable.
-                disp.rect(cx + 1, cy + 1, self.cell_w - 2, self.cell_h - 2,
-                          theme.FG)
-                # Larger markers (never more than 3 per day) for readability.
-                msize = 22
-                mx = cx + 8
-                my = cy + self.cell_h - msize - 8
+                msize = min(26, self.cell_h // 3)
+                mx = cx + self.cell_w - 10 - len(keys) * (msize + 6) + 6
+                my = cy + self.cell_h - msize - 10
                 for k in keys:
                     _marker(disp, mx, my, msize, COLORS.get(k, theme.GRAY))
-                    mx += msize + 8
+                    mx += msize + 6
 
     def handle(self, ev):
         if ev.type != UP or not self.contains(ev):
@@ -100,10 +111,9 @@ class MonthGrid(Widget):
             return False
         col = (ev.x - self.x) // self.cell_w
         row = (ev.y - gy) // self.cell_h
-        if not (0 <= col <= 6 and 0 <= row <= 5):
+        if not (0 <= col <= 6 and 0 <= row < self.rows):
             return False
-        first_wd = ics.weekday(self.year, self.month, 1)
-        day = row * 7 + col - first_wd + 1
+        day = row * 7 + col - self.first_wd + 1
         ndays = ics.days_in_month(self.year, self.month)
         if 1 <= day <= ndays and (self.year, self.month, day) in self.events:
             if self.on_day:
@@ -125,14 +135,15 @@ class CalendarScreen(Screen):
     def build(self):
         d = self.app.display
         self.add_back_button()
-        self.add(Button(d.width - 238, theme.TITLE_BAR_H + 8, 64, 50, ">",
-                        self._next, theme.H1_SCALE))
-        self.add(Button(d.width - 314, theme.TITLE_BAR_H + 8, 64, 50, "<",
-                        self._prev, theme.H1_SCALE))
+        # Month navigation sits in the title bar, right after the title.
+        bx = theme.PAD + len(self.title) * 8 * theme.H1_SCALE + 20
+        by = (theme.TITLE_BAR_H - 50) // 2
+        self.add(Button(bx, by, 64, 50, "<", self._prev, theme.H1_SCALE))
+        self.add(Button(bx + 72, by, 64, 50, ">", self._next, theme.H1_SCALE))
         today = getattr(self.app.board, "today", None)
-        self.add(MonthGrid(theme.PAD, 78, d.width - 2 * theme.PAD,
-                           d.height - 90, self.year, self.month, self.events,
-                           self._open_day, today))
+        self.add(MonthGrid(theme.PAD, theme.TITLE_BAR_H + 6, d.width - 2 * theme.PAD,
+                           d.height - theme.TITLE_BAR_H - 14, self.year, self.month,
+                           self.events, self._open_day, today))
         if not self.events:
             self.add(Label(theme.PAD, d.height - 40,
                            "No " + ICS_PATH + " on device - upload it to flash.",
