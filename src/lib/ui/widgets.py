@@ -33,12 +33,11 @@ class Button(Widget):
         self.pressed = False
 
     def draw(self, disp):
-        # Pressed = darken the face only (text stays dark and visible). Because
-        # this is a pure darkening change, the press can be shown with a fast
-        # additive refresh (~0.3s) instead of a slow clearing one (~1s).
-        face = theme.FG_MUTED if self.pressed else theme.SURFACE
+        # White face with a solid outline; mid gray while pressed (a cheap,
+        # flash-free white <-> gray change). Text stays black.
+        face = theme.GRAY if self.pressed else theme.BG
         disp.rounded_rect(self.x, self.y, self.w, self.h, face, r=10, fill=True)
-        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=10)
+        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=10, thick=2)
         tw = len(self.text) * 8 * self.scale
         disp.text(self.text, self.x + (self.w - tw) // 2,
                   self.y + (self.h - 8 * self.scale) // 2, theme.FG, self.scale)
@@ -46,9 +45,7 @@ class Button(Widget):
     def handle(self, ev):
         if ev.type == DOWN and self.contains(ev):
             self.pressed = True
-            # Additive => the press registers instantly instead of waiting on a
-            # full clearing refresh.
-            self.invalidate(fast=True)
+            self.invalidate()
             return True
         if ev.type == UP:
             if self.pressed:

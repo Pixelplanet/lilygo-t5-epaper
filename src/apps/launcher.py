@@ -18,16 +18,20 @@ DEFAULT_APPS = [
      "kind": "builtin", "entry": "calendar_app:open_calendar"},
     {"id": "prices", "name": "Prices", "icon": "bolt", "slot": 1,
      "kind": "builtin", "entry": "tibber_app:open_prices"},
-    {"id": "store", "name": "Apps", "icon": "gear", "slot": 2,
+    {"id": "store", "name": "Apps", "icon": "store", "slot": 2,
      "kind": "builtin", "entry": "appstore:open_store"},
     # Bottom row: Update | Wi-Fi | Help (rightmost).
-    {"id": "update", "name": "Update", "icon": "gear", "slot": 5,
+    {"id": "update", "name": "Update", "icon": "update", "slot": 5,
      "kind": "builtin", "entry": "update_app:open_updater"},
     {"id": "wifi", "name": "Wi-Fi", "icon": "wifi", "slot": 6,
      "kind": "builtin", "entry": "wifi_demo:HomeScreen"},
     {"id": "help", "name": "Help", "icon": "help", "slot": 7,
      "kind": "builtin", "entry": "help:open_help"},
 ]
+
+# Built-in apps that used to share the generic "gear" icon (older ui.json files
+# on devices still say so) get their own icon.
+_LEGACY_ICONS = {"store": "store", "update": "update"}
 
 # Home grid: 4 columns x 2 rows = 8 slots (index 0..7, row-major).
 GRID_COLS = 4
@@ -84,25 +88,30 @@ class AppTile(Widget):
         self._pressed = False
 
     def draw(self, disp):
-        # Card.
-        face = theme.FG_MUTED if self._pressed else theme.SURFACE
-        disp.rounded_rect(self.x, self.y, self.w, self.h, face, r=14, fill=True)
-        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=14)
-        # Large icon centered in the upper area for visibility.
-        isize = int(self.w * 0.46)
+        # White card with a solid outline; mid gray only while pressed.
+        face = theme.GRAY if self._pressed else theme.BG
+        disp.rounded_rect(self.x, self.y, self.w, self.h, face, r=18, fill=True)
+        disp.rounded_rect(self.x, self.y, self.w, self.h, theme.FG, r=18, thick=3)
+        # Large line icon centered in the upper area.
+        isize = int(self.w * 0.42)
         ix = self.x + (self.w - isize) // 2
-        iy = self.y + (self.h - isize) // 2 - 16
-        icons.draw(disp, self.entry.get("icon", "app"), ix, iy, isize)
+        iy = self.y + (self.h - isize) // 2 - 18
+        icon = self.entry.get("icon", "app")
+        if icon == "gear":
+            icon = _LEGACY_ICONS.get(self.entry.get("id"), icon)
+        icons.draw(disp, icon, ix, iy, isize)
         # Label centered near the bottom.
         name = self.entry.get("name", "App")
         if self.entry.get("id") == "wifi":
             ssid = netconn.connected_ssid()
             if ssid:
                 name = _trim(ssid, 12)
-        tw = len(name) * 8 * theme.BODY_SCALE
+        sc = theme.H1_SCALE
+        while sc > 1 and len(name) * 8 * sc > self.w - 16:
+            sc -= 1
+        tw = len(name) * 8 * sc
         disp.text(name, self.x + (self.w - tw) // 2,
-                  self.y + self.h - 8 * theme.BODY_SCALE - 14,
-                  theme.FG, theme.BODY_SCALE)
+                  self.y + self.h - 8 * sc - 18, theme.FG, sc)
 
     def handle(self, ev):
         if ev.type == DOWN and self.contains(ev):

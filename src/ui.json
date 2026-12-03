@@ -3,7 +3,7 @@
     {"id": "trash", "name": "Calendar", "icon": "calendar", "kind": "builtin", "entry": "calendar_app:open_calendar"},
     {"id": "prices", "name": "Prices", "icon": "bolt", "kind": "builtin", "entry": "tibber_app:open_prices"},
     {"id": "hello", "name": "Hello", "icon": "star", "kind": "screen", "screen": "hello"},
-    {"id": "store", "name": "Apps", "icon": "gear", "slot": 5, "kind": "builtin", "entry": "appstore:open_store"},
+    {"id": "store", "name": "Apps", "icon": "store", "slot": 5, "kind": "builtin", "entry": "appstore:open_store"},
     {"id": "wifi", "name": "Wi-Fi", "icon": "wifi", "slot": 6, "kind": "builtin", "entry": "wifi_demo:HomeScreen"},
     {"id": "help", "name": "Help", "icon": "help", "slot": 7, "kind": "builtin", "entry": "help:open_help"}
   ],

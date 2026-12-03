@@ -83,7 +83,7 @@ class Keyboard(Widget):
         else:
             face, txt = theme.BG, theme.FG
         disp.rounded_rect(kx, ky, kw, kh, face, r=6, fill=True)
-        disp.rounded_rect(kx, ky, kw, kh, theme.FG, r=6)
+        disp.rounded_rect(kx, ky, kw, kh, theme.FG, r=6, thick=2)
         scale = KEY_SCALE
         while scale > 1 and len(label) * 8 * scale > kw - 8:
             scale -= 1

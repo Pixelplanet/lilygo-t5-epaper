@@ -156,24 +156,60 @@ class Display:
     def fill_rect(self, x, y, w, h, color):
         self.fb.fill_rect(x, y, w, h, color)
 
-    def rounded_rect(self, x, y, w, h, color, r=8, fill=False):
+    @staticmethod
+    def _inset(k, h, r):
+        """Horizontal inset of row k (0..h-1) of a rounded rect of height h."""
+        if k >= h - r:
+            k = h - 1 - k
+        if k >= r:
+            return 0
+        yy = r - k - 0.5
+        return r - int((r * r - yy * yy) ** 0.5 + 0.5)
+
+    def rounded_rect(self, x, y, w, h, color, r=8, fill=False, thick=1):
+        r = max(0, min(r, w // 2, h // 2))
+        fb = self.fb
+        if thick > 1 and not fill:
+            # Solid ring, row by row: no pinholes in the corners.
+            t = min(thick, w // 2, h // 2)
+            ri = max(0, r - t)
+            for k in range(h):
+                o = self._inset(k, h, r)
+                if k < t or k >= h - t:
+                    fb.hline(x + o, y + k, w - 2 * o, color)
+                else:
+                    i = t + self._inset(k - t, h - 2 * t, ri)
+                    fb.hline(x + o, y + k, i - o, color)
+                    fb.hline(x + w - i, y + k, i - o, color)
+            return
         if fill:
-            self.fb.fill_rect(x + r, y, w - 2 * r, h, color)
-            self.fb.fill_rect(x, y + r, w, h - 2 * r, color)
-        else:
-            self.fb.hline(x + r, y, w - 2 * r, color)
-            self.fb.hline(x + r, y + h - 1, w - 2 * r, color)
-            self.fb.vline(x, y + r, h - 2 * r, color)
-            self.fb.vline(x + w - 1, y + r, h - 2 * r, color)
-        # corners (quarter circles)
-        for dx in range(r + 1):
-            for dy in range(r + 1):
-                inside = (r - dx) ** 2 + (r - dy) ** 2 <= r * r
-                if fill and inside:
-                    self.fb.pixel(x + dx, y + dy, color)
-                    self.fb.pixel(x + w - 1 - dx, y + dy, color)
-                    self.fb.pixel(x + dx, y + h - 1 - dy, color)
-                    self.fb.pixel(x + w - 1 - dx, y + h - 1 - dy, color)
+            fb.fill_rect(x, y + r, w, h - 2 * r, color)
+            for dy in range(r):
+                dx = self._inset(dy, h, r)
+                fb.hline(x + dx, y + dy, w - 2 * dx, color)
+                fb.hline(x + dx, y + h - 1 - dy, w - 2 * dx, color)
+            return
+        fb.hline(x + r, y, w - 2 * r, color)
+        fb.hline(x + r, y + h - 1, w - 2 * r, color)
+        fb.vline(x, y + r, h - 2 * r, color)
+        fb.vline(x + w - 1, y + r, h - 2 * r, color)
+        if r == 0:
+            return
+        # Corner arcs (midpoint circle, one octant pair per corner).
+        cx0, cx1, cy0, cy1 = x + r, x + w - 1 - r, y + r, y + h - 1 - r
+        px, py, err = r, 0, 1 - r
+        while px >= py:
+            for ax, ay in ((px, py), (py, px)):
+                fb.pixel(cx1 + ax, cy0 - ay, color)
+                fb.pixel(cx0 - ax, cy0 - ay, color)
+                fb.pixel(cx1 + ax, cy1 + ay, color)
+                fb.pixel(cx0 - ax, cy1 + ay, color)
+            py += 1
+            if err < 0:
+                err += 2 * py + 1
+            else:
+                px -= 1
+                err += 2 * (py - px) + 1
 
     # --- text with integer scaling (framebuf font is fixed 8x8) --------------
     def text(self, s, x, y, color=BLACK, scale=1):

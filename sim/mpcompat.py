@@ -7,3 +7,4 @@ if not hasattr(time, "ticks_ms"):
     time.ticks_diff = lambda a, b: a - b
     time.ticks_add = lambda a, b: a + b
     time.sleep_ms = lambda ms: time.sleep(ms / 1000)
+    time.sleep_us = lambda us: time.sleep(us / 1000000)

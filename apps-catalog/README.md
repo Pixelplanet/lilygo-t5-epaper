@@ -23,7 +23,7 @@ apps-catalog/
     {
       "id": "clock",                       // unique app id
       "name": "Big Clock",                 // tile label
-      "icon": "gear",                      // wifi|calendar|bolt|star|gear|help|app
+      "icon": "gear",                      // wifi|calendar|bolt|store|update|star|gear|help|app
       "author": "you",
       "description": "Short summary.",
       "entry": "clock_app:open_clock",      // module:callable returning a Screen
