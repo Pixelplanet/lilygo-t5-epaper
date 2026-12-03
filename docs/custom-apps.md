@@ -416,7 +416,7 @@ this through a simple manifest-based diff.
 ### CDN cache — why PINNED_COMMIT exists
 
 GitHub's raw content CDN (`raw.githubusercontent.com`) caches files served
-under branch URLs (`/master/`) aggressively — often for 5+ minutes.
+under branch URLs (`/main/`) aggressively — often for 5+ minutes.
 Cache-busting query parameters (`?t=...`) and `Cache-Control` headers are
 ignored by this CDN.
 
@@ -479,7 +479,7 @@ Changing `updater.py` changes its hash, so regenerate the manifest:
 python tools/gen_hashes.py
 git add -A
 git commit -m "chore: pin updater to <ABC-short>"
-git push origin master
+git push origin main
 ```
 
 This second commit ensures the manifest hashes include the updated

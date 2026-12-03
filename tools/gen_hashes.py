@@ -36,7 +36,7 @@ with open('update.json') as fh2:
     u = json.load(fh2)
 u['files'] = fh
 # Store the current commit hash so the updater can fetch from the exact
-# commit, bypassing GitHub's CDN cache on the /master/ branch URL.
+# commit, bypassing GitHub's CDN cache on the /main/ branch URL.
 try:
     commit = subprocess.check_output(
         ['git', 'rev-parse', 'HEAD'], text=True).strip()

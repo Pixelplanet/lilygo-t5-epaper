@@ -19,8 +19,8 @@ except ImportError:
     import binascii
 
 VERSION_PATH = "version.json"
-UPDATE_URL = "https://raw.githubusercontent.com/Pixelplanet/lilygo-t5-epaper/master/update.json"
-SRC_BASE = "https://raw.githubusercontent.com/Pixelplanet/lilygo-t5-epaper/master/src/"
+UPDATE_URL = "https://raw.githubusercontent.com/Pixelplanet/lilygo-t5-epaper/main/update.json"
+SRC_BASE = "https://raw.githubusercontent.com/Pixelplanet/lilygo-t5-epaper/main/src/"
 
 # Commit that matches the hashes in update.json — set by gen_hashes.py.
 # All fetches use this commit-specific URL to bypass CDN caching entirely.
@@ -157,7 +157,7 @@ async def check(update_url=UPDATE_URL):
 
     Uses the pinned commit URL to completely bypass GitHub's CDN cache.
     """
-    commit_url = update_url.replace("/master/", "/" + PINNED_COMMIT + "/")
+    commit_url = update_url.replace("/main/", "/" + PINNED_COMMIT + "/")
     body = _https_get(commit_url)
     remote = json.loads(body)
     return _build_pending(remote)
@@ -197,7 +197,7 @@ async def download_updates(pending, base_url=SRC_BASE, on_progress=None):
     import time
 
     # Use pinned commit URL so file content matches recorded hashes exactly.
-    base_url = base_url.replace("/master/", "/" + PINNED_COMMIT + "/")
+    base_url = base_url.replace("/main/", "/" + PINNED_COMMIT + "/")
 
     files = pending["files"]
     total = len(files)
