@@ -23,59 +23,71 @@ LIGHT = 12
 WHITE = 15
 
 # Refresh modes
-FULL = 0      # clean full update (slow, no ghosting)
-PARTIAL = 1   # partial update WITH clear (black<->white, can erase, slower)
-ADD = 2       # additive partial: only darkens (white->black), instant, no flash
+FULL = 0      # full refresh: black -> white -> 16-level redraw (flashes, de-ghosts)
+PARTIAL = 1   # flash-free differential update of the region (darkens AND lightens)
+ADD = 2       # legacy alias of PARTIAL (the differential update needs no clear)
+FAST = 3      # like PARTIAL but forced 1-bit (changed pixels -> black/white only)
 
 
 class _Backend:
-    """Thin wrapper around whatever `epd` module is available."""
+    """Thin wrapper around whatever `epd` module is available.
+
+    Current firmware (FastEPD-based) exposes epd.update(): a differential
+    update that drives only pixels that differ from what is on the panel. Older
+    firmware (LilyGo-EPD47) only has display()/display_partial(); those paths
+    are kept so new Python still runs on an old firmware image.
+    """
 
     def __init__(self, width, height):
         self.width = width
         self.height = height
         self.available = False
+        self.diff = False
+        self.last = None  # result of the last update: (ms, mode, x, y, w, h)
         try:
             import epd
             self._epd = epd
             if hasattr(epd, "init"):
                 epd.init()
             self.available = True
+            self.diff = hasattr(epd, "update")
         except Exception as e:  # noqa: BLE001
             print("display: no `epd` backend (", e, ") - draw-only mode")
             self._epd = None
 
-    def push(self, buffer, mode, x=0, y=0, w=None, h=None):
+    def full(self, buffer):
         if not self.available:
             return
-        w = self.width if w is None else w
-        h = self.height if h is None else h
         try:
-            if mode in (PARTIAL, ADD) and hasattr(self._epd, "display_partial"):
-                # ADD = additive (no clear, white->black only, instant).
-                self._epd.display_partial(buffer, x, y, w, h, mode == PARTIAL)
-            elif hasattr(self._epd, "display"):
-                self._epd.display(buffer)
+            if not self.diff and hasattr(self._epd, "clear"):
+                self._epd.clear()  # legacy display() cannot erase on its own
+            self._epd.display(buffer)
         except Exception as e:  # noqa: BLE001
-            print("display: push failed:", e)
+            print("display: full refresh failed:", e)
 
-    def push_many(self, buffer, regions):
-        """Push several partial regions in ONE panel power cycle.
+    def update(self, buffer, rects, mode=PARTIAL):
+        """Push changed pixels inside `rects` ([(x, y, w, h)], None = all).
 
-        `regions` is a list of (mode, x, y, w, h). Returns True if the batched
-        firmware path ran, False if it isn't available (caller should fall back
-        to per-region push()). Eliminates the inter-region power-on/off gap that
-        makes separate partial refreshes look like they happen one-after-another.
+        Returns True if the panel changed, False if there was nothing to do.
         """
-        if not self.available or not hasattr(self._epd, "display_partial_many"):
+        if not self.available:
             return False
-        specs = [(x, y, w, h, 1 if mode == PARTIAL else 0)
-                 for (mode, x, y, w, h) in regions]
+        e = self._epd
         try:
-            self._epd.display_partial_many(buffer, specs)
+            if self.diff:
+                m = e.MODE_DU if mode == FAST else e.MODE_AUTO
+                self.last = e.update(buffer, rects, m)
+                return self.last is not None
+            if rects is None:
+                rects = [(0, 0, self.width, self.height)]
+            if hasattr(e, "display_partial_many"):
+                e.display_partial_many(buffer, [(x, y, w, h, 1) for (x, y, w, h) in rects])
+            else:
+                for (x, y, w, h) in rects:
+                    e.display_partial(buffer, x, y, w, h, True)
             return True
-        except Exception as e:  # noqa: BLE001
-            print("display: push_many failed:", e)
+        except Exception as ex:  # noqa: BLE001
+            print("display: update failed:", ex)
             return False
 
     def clear(self):
@@ -86,11 +98,11 @@ class _Backend:
                 pass
 
     def repair(self, cycles=4, delay=50):
-        """Run the manufacturer charge-neutralization sweep over the whole panel.
+        """Run the charge-neutralization sweep over the whole panel.
 
-        Drives every pixel through alternating full-voltage white<->black cycles
-        to disperse trapped electrophoretic particles, removing the ghost
-        boundary lines and gray burn-in that repeated partial updates cause.
+        Drives every pixel through alternating full-voltage black<->white
+        cycles to disperse trapped electrophoretic particles, removing ghost
+        boundary lines and gray burn-in.
         """
         if self.available and hasattr(self._epd, "repair"):
             try:
@@ -101,15 +113,11 @@ class _Backend:
         return False
 
     def power_off(self):
-        if not self.available:
-            return
-        for name in ("power_off", "deinit", "sleep"):
-            if hasattr(self._epd, name):
-                try:
-                    getattr(self._epd, name)()
-                except Exception:
-                    pass
-                break
+        if self.available and hasattr(self._epd, "power_off"):
+            try:
+                self._epd.power_off()
+            except Exception:
+                pass
 
 
 class Display:
@@ -120,6 +128,10 @@ class Display:
         self.buffer = bytearray(stride_bytes * height)
         self.fb = framebuf.FrameBuffer(self.buffer, width, height, framebuf.GS4_HMSB)
         self.backend = _Backend(width, height)
+        # Flash-free partial updates since the last full refresh.
+        self.partial_count = 0
+        self.deghost_every = getattr(config, "DISPLAY_DEGHOST_EVERY", 15)
+        self.deghost_max = getattr(config, "DISPLAY_DEGHOST_MAX", 60)
         self.fill(WHITE)
 
     # --- primitives (delegate to framebuf) -----------------------------------
@@ -206,32 +218,64 @@ class Display:
 
     # --- panel refresh -------------------------------------------------------
     def refresh(self, mode=FULL, x=0, y=0, w=None, h=None):
-        self.backend.push(self.buffer, mode, x, y, w, h)
+        """Push the framebuffer to the panel.
+
+        FULL flashes (black -> white -> redraw) and removes all ghosting. Every
+        other mode is a flash-free differential update of the given region.
+        After `deghost_every` of those a full refresh is due (see deghost_due);
+        after `deghost_max` the next partial update is promoted to FULL.
+        """
+        if mode == FULL:
+            self._full()
+            return
+        w = self.width if w is None else w
+        h = self.height if h is None else h
+        self._partial([(x, y, w, h)], mode)
 
     def refresh_batch(self, regions):
-        """Push several partial regions in one panel power cycle.
+        """Push several regions [(mode, x, y, w, h)] in one panel update.
 
-        `regions` is a list of (mode, x, y, w, h). Returns True if the batched
-        firmware path ran; False means the caller should push each region
-        individually (older firmware without display_partial_many).
+        All regions go out in a single power cycle / waveform, so they change
+        simultaneously. Returns True (kept for callers that expect a flag).
         """
-        return self.backend.push_many(self.buffer, regions)
+        if any(r[0] == FULL for r in regions):
+            self._full()
+        elif regions:
+            mode = FAST if all(r[0] == FAST for r in regions) else PARTIAL
+            self._partial([r[1:] for r in regions], mode)
+        return True
+
+    def _full(self):
+        self.backend.full(self.buffer)
+        self.partial_count = 0
+
+    @property
+    def deghost_due(self):
+        """True when enough partial updates piled up that a full refresh
+        should run at the next quiet moment (the App does it when idle)."""
+        return self.partial_count >= self.deghost_every
+
+    def _partial(self, rects, mode):
+        if self.partial_count >= self.deghost_max:
+            self._full()
+        elif self.backend.update(self.buffer, rects, mode):
+            self.partial_count += 1
 
     def clear(self):
-        """Flush the physical panel to clean white.
+        """Drive the physical panel to clean white (framebuffer untouched).
 
-        E-paper retains its previous image, so on cold boot the panel holds
-        random/dark content and a plain draw leaves dark residue (ghosting).
-        Driving a full white clear first gives every following draw a clean,
-        high-contrast background.
+        Not needed before refresh(FULL): a full refresh already starts with a
+        black -> white cycle.
         """
         self.backend.clear()
+        self.partial_count = 0
 
     def repair(self, cycles=4, delay=50):
         """Run the panel screen-repair sweep (see _Backend.repair).
 
         Returns True if the hardware repair routine ran, False otherwise.
         """
+        self.partial_count = 0
         return self.backend.repair(cycles, delay)
 
     def power_off(self):

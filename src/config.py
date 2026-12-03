@@ -13,6 +13,13 @@ BOARD_REV = "V2.4"
 DISPLAY_WIDTH = 960          # native landscape width
 DISPLAY_HEIGHT = 540         # native landscape height
 DISPLAY_ROTATION = 0         # 0/90/180/270 - UI is designed for landscape (0)
+# Flash-free partial updates leave a little residual charge. After
+# DISPLAY_DEGHOST_EVERY of them a full black->white->redraw refresh becomes due;
+# the UI runs it once there has been no touch input for DISPLAY_DEGHOST_IDLE_MS
+# (so it never flashes mid-typing). DISPLAY_DEGHOST_MAX forces it regardless.
+DISPLAY_DEGHOST_EVERY = 15
+DISPLAY_DEGHOST_IDLE_MS = 3000
+DISPLAY_DEGHOST_MAX = 60
 
 # Parallel data bus D0..D7
 PIN_EPD_DATA = (8, 1, 2, 3, 4, 5, 6, 7)

@@ -20,18 +20,19 @@ _SYMBOLS = [
 ]
 
 
+KEY_SCALE = 3  # key label text scale (shrinks per key if the label doesn't fit)
+
+
 class Keyboard(Widget):
-    # On this controllerless e-paper panel, any per-key partial/additive refresh
-    # leaves vertical streaks, and forcing periodic FULL refreshes to wipe them
-    # is too distracting. So the keyboard is drawn ONCE (on screen activation)
-    # and never repaints individual keys while typing. Press feedback comes from
-    # the password field updating immediately instead.
+    # Drawn in full on screen activation; afterwards only touched keys are
+    # repainted (press feedback) via draw_region(). With the differential
+    # firmware that drives just the changed pixels - no flash, no streaks.
     def __init__(self, x, y, w, h, on_key=None):
         super().__init__(x, y, w, h)
         self.on_key = on_key
         self.shift = False
         self.symbols = False
-        self._pressed = None  # index of key currently held (state only)
+        self._pressed = None  # index of key currently held
         self._rebuild()
 
     def _layout(self):
@@ -59,17 +60,39 @@ class Keyboard(Widget):
     def draw(self, disp):
         disp.fill_rect(self.x, self.y, self.w, self.h, theme.BG)
         disp.hline(self.x, self.y, self.w, theme.FG_MUTED)
-        for i, (rect, label, token) in enumerate(self.keys):
-            kx, ky, kw, kh = rect
-            pressed = self._pressed == i
-            active = (token == SHIFT and self.shift)
-            face = theme.ACCENT if (pressed or active) else theme.SURFACE
-            txt = theme.BG if (pressed or active) else theme.FG
-            disp.rounded_rect(kx, ky, kw, kh, face, r=6, fill=True)
-            disp.rounded_rect(kx, ky, kw, kh, theme.FG_MUTED, r=6)
-            tw = len(label) * 8 * theme.BODY_SCALE
-            disp.text(label, kx + (kw - tw) // 2,
-                      ky + (kh - 8 * theme.BODY_SCALE) // 2, txt, theme.BODY_SCALE)
+        for i in range(len(self.keys)):
+            self._draw_key(disp, i)
+
+    def draw_region(self, disp, rect):
+        """Repaint only the keys inside `rect` (already erased to BG)."""
+        rx, ry, rw, rh = rect
+        if ry <= self.y < ry + rh:
+            disp.hline(self.x, self.y, self.w, theme.FG_MUTED)
+        for i, (k, _, _) in enumerate(self.keys):
+            if k[0] < rx + rw and rx < k[0] + k[2] and k[1] < ry + rh and ry < k[1] + k[3]:
+                self._draw_key(disp, i)
+
+    def _draw_key(self, disp, i):
+        # White keys with a black outline; the held key turns mid gray (a cheap
+        # flash-free white <-> gray change), an active Shift stays dark.
+        (kx, ky, kw, kh), label, token = self.keys[i]
+        if token == SHIFT and self.shift:
+            face, txt = theme.ACCENT, theme.BG
+        elif self._pressed == i:
+            face, txt = theme.GRAY, theme.FG
+        else:
+            face, txt = theme.BG, theme.FG
+        disp.rounded_rect(kx, ky, kw, kh, face, r=6, fill=True)
+        disp.rounded_rect(kx, ky, kw, kh, theme.FG, r=6)
+        scale = KEY_SCALE
+        while scale > 1 and len(label) * 8 * scale > kw - 8:
+            scale -= 1
+        tw = len(label) * 8 * scale
+        disp.text(label, kx + (kw - tw) // 2, ky + (kh - 8 * scale) // 2, txt, scale)
+
+    def _invalidate_key(self, i):
+        if self.screen is not None and i is not None:
+            self.screen.mark_dirty(*self.keys[i][0])
 
     def _key_at(self, ev):
         for i, (rect, _, _) in enumerate(self.keys):
@@ -79,29 +102,34 @@ class Keyboard(Widget):
         return None
 
     def handle(self, ev):
-        # Note: presses intentionally do NOT repaint keys (no per-key partial
-        # refresh => no streaks). Feedback is the password field updating.
+        # Press feedback: the held key is shown inverted. Only that key's rect
+        # is repainted, and the differential panel update drives only its
+        # pixels (no flash, no streaks).
         if ev.type == DOWN:
             i = self._key_at(ev)
             if i is not None:
                 self._pressed = i
+                self._invalidate_key(i)
                 return True
         elif ev.type == UP:
             if self._pressed is not None:
                 i, self._pressed = self._pressed, None
+                self._invalidate_key(i)
                 _, _, token = self.keys[i]
                 self._emit(token)
                 return True
         return False
 
     def _full_redraw(self):
-        """Repaint the keyboard with a clean FULL refresh (no streaks).
+        """Repaint the keyboard after the key labels changed (shift / symbols).
 
-        Used only when the key labels actually change (shift / symbol toggle),
-        which is infrequent, so the full-screen refresh is not distracting.
+        With the differential firmware this is a flash-free partial update of
+        just the changed labels. Older firmware streaks on large partial
+        updates, so there it falls back to a clean FULL refresh.
         """
         app = getattr(self.screen, "app", None) if self.screen else None
-        if app is not None and app._next is None:
+        diff = app is not None and getattr(app.display.backend, "diff", False)
+        if app is not None and app._next is None and not diff:
             app.refresh_now()
         else:
             self.invalidate()

@@ -10,6 +10,8 @@ ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "sim"))
 
+import mpcompat  # noqa: E402,F401  (MicroPython time.ticks_* on CPython)
+
 from lib.ui.core import DOWN, UP, Event  # noqa: E402
 from lib.ui.keyboard import BACK, ENTER, Keyboard  # noqa: E402
 from lib.ui.widgets import Button, ListView  # noqa: E402
@@ -87,6 +89,53 @@ def _run_all():
         fn()
         print("PASS", fn.__name__)
     print("\nAll %d tests passed." % len(fns))
+
+
+class _FakeEpd:
+    """Records calls like the FastEPD-based `epd` firmware module."""
+    MODE_AUTO, MODE_DU, MODE_GL, MODE_GC16 = 0, 1, 2, 3
+
+    def __init__(self):
+        self.calls = []
+
+    def display(self, buf):
+        self.calls.append(("full",))
+
+    def update(self, buf, rects, mode):
+        self.calls.append(("update", rects, mode))
+        return (120, 1, 0, 0, 8, 8)
+
+
+def _display_with_fake(every=3):
+    from lib import display as d
+    disp = d.Display()
+    fake = _FakeEpd()
+    disp.backend._epd, disp.backend.available, disp.backend.diff = fake, True, True
+    disp.deghost_every = every
+    return d, disp, fake
+
+
+def test_display_partial_uses_differential_update():
+    d, disp, fake = _display_with_fake()
+    disp.refresh_batch([(d.PARTIAL, 0, 0, 10, 10), (d.ADD, 20, 20, 5, 5)])
+    assert fake.calls == [("update", [(0, 0, 10, 10), (20, 20, 5, 5)], fake.MODE_AUTO)]
+    disp.refresh(d.FAST, 1, 2, 3, 4)
+    assert fake.calls[-1] == ("update", [(1, 2, 3, 4)], fake.MODE_DU)
+
+
+def test_display_deghost_due_then_forced():
+    d, disp, fake = _display_with_fake(every=3)
+    disp.deghost_max = 5
+    for _ in range(3):
+        disp.refresh(d.PARTIAL, 0, 0, 10, 10)
+    assert disp.deghost_due  # due, but the App decides when (idle)
+    for _ in range(3):
+        disp.refresh(d.PARTIAL, 0, 0, 10, 10)
+    assert [c[0] for c in fake.calls] == ["update"] * 5 + ["full"]  # forced at max
+    assert disp.partial_count == 0 and not disp.deghost_due
+    disp.refresh(d.PARTIAL, 0, 0, 10, 10)
+    disp.refresh(d.FULL)  # explicit full resets the counter too
+    assert disp.partial_count == 0
 
 
 if __name__ == "__main__":

@@ -180,8 +180,8 @@ def my_callback():
 
 Button(12, 200, 300, 72, "Click me", my_callback, theme.H1_SCALE)
 
-# Press feedback is automatic (the button face darkens instantly via additive
-# refresh, ~0.3s). Release fires the callback if still inside the button rect.
+# Press feedback is automatic (the button face darkens, flash-free, ~0.1s).
+# Release fires the callback if still inside the button rect.
 ```
 
 ### ProgressBar
@@ -287,32 +287,33 @@ returns `True` consumes the event.
 
 ## E-paper refresh model
 
-The LilyGo T5 has a grayscale e-paper panel. Refreshing is SLOW compared to LCDs.
+The panel is driven by a differential driver (details:
+[display-driver.md](display-driver.md)): every update drives **only the pixels
+that changed**, in both directions, without flashing the rest of the screen.
 
-| Mode | Method | Speed | Effect |
+| What | How | Speed | Effect |
 |---|---|---|---|
-| Full | `self.invalidate()` | ~1-2s | Flickers, clears all ghosts. Good for screen transitions. |
-| Partial clear | `self.invalidate()` (default) | ~1s | Clears white in region, redraws. Good for text changes. |
-| Additive | `self.invalidate(fast=True)` | ~0.3s | Only adds dark pixels. Instant, no flash. Use for press feedback. |
+| Widget change | `self.invalidate()` | ~0.1-0.3 s | Flash-free; only changed pixels move. |
+| Screen transition | `self.app.go(screen)` | ~1.3 s | One black -> white -> redraw flash, clears all ghosting. |
+| Manual full refresh | `self.app.refresh_now()` | ~1.3 s | Same as a transition, for the current screen. |
 
 ### Guidelines
 
 1. **Call `invalidate()` whenever a widget's appearance changes.** The framework
-   batches dirty rects and pushes them to the panel in one refresh cycle.
+   erases and redraws the dirty rects in RAM and pushes them all in one update.
+   `invalidate(fast=True)` still works but behaves the same as `invalidate()`.
 
-2. **Use `fast=True` for instant darkening changes** (button press, adding a
-   character to a TextField). Never use it when you need to erase old pixels.
+2. **The framebuffer must be exact.** Your `draw()` must paint everything in
+   the widget's rect that can change (the rect is erased to `theme.BG` first).
+   Anything that's wrong in the framebuffer is exactly what ends up on the panel.
 
-3. **Every ~10 partial updates, do a full refresh** to clear accumulated
-   ghosting. Use `self.app.refresh_now()` in your periodic tick:
+3. **No manual de-ghosting needed.** `Display` promotes every 15th partial
+   update to a full refresh (`config.DISPLAY_DEGHOST_EVERY`), and every screen
+   transition is a full refresh.
 
-   ```python
-   async def on_tick(self):
-       self._mins_since_full += 1
-       if self._mins_since_full >= 10:
-           self._mins_since_full = 0
-           self.app.refresh_now()  # full sweep
-   ```
+4. **Grays:** the panel shows about 5 shades. Use the theme palette
+   (`BLACK`, `DARK`, `GRAY`, `LIGHT`, `WHITE`); other 4-bit values round to
+   the nearest of those.
 
 4. **The display is 960×540 landscape, 4-bit grayscale (16 shades).**
    Coordinates are `(x, y)` with `(0, 0)` at the top-left.
